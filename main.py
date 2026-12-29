@@ -11,11 +11,15 @@ except ImportError:
 
 def main():
     parser = argparse.ArgumentParser(description="GitHub talent discovery")
-    parser.add_argument("command", choices=["ui", "discover", "enrich"],
-                        help="ui = open the web app (recommended); discover/enrich = command-line mode")
+    parser.add_argument("command", choices=["ui", "slack", "discover", "enrich"],
+                        help="ui = web app with GitHub and Slack pages (recommended); slack = Slack page only; "
+                             "discover/enrich = GitHub command-line mode")
     args = parser.parse_args()
-    if args.command == "ui":
-        subprocess.run([sys.executable, "-m", "streamlit", "run", "app.py"])
+    if args.command == "slack":
+        subprocess.run([sys.executable, "-m", "streamlit", "run", "slack_talent_search/app.py"])
+    elif args.command == "ui":
+        # home.py is a switcher between the GitHub page (app.py) and the Slack page
+        subprocess.run([sys.executable, "-m", "streamlit", "run", "home.py"])
     elif args.command == "discover":
         from discovery.run_discovery import main as discover
         discover()

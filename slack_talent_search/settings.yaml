@@ -1,0 +1,28 @@
+# Slack Talent Search settings (editable in the UI: tab 2 · Criteria).
+# The Slack token is NOT stored here: set SLACK_USER_TOKEN in the .env file.
+search:
+  backend: context            # context = assistant.search.context (current API) | legacy = search.messages
+  channel_types: [public_channel]   # public_channel | private_channel | mpim. Direct messages are never searched.
+  days_back: 365
+  max_pages_per_query: 3      # context search returns 20 per page, legacy 100
+  include_bots: false
+  query_cache_hours: 24       # reuse a saved search for this long instead of asking Slack again
+  min_seconds_between_requests: 1.0
+  max_retries: 5
+  timeout_seconds: 30
+enrichment:
+  max_users: 100              # profiles to fetch during initial enrichment (best candidates first)
+  max_search_terms_per_candidate: 6   # deep enrichment: extra per-author searches
+  max_extra_messages_per_candidate: 60
+  max_threads_per_candidate: 10
+  replies_page_size: 200      # set to 15 if Slack limits your app (non-Marketplace apps installed outside your own workspace)
+  substantive_min_chars: 120  # a message counts as "substantive" at this length, or if it has a code block
+# Points per component. Components that cannot be judged (e.g. no job title on the profile) are left
+# out and the rest rescaled, so scores always run 0-100. thread_contribution only exists after deep enrichment.
+weights:
+  skill_coverage: 40          # distinct JD skills evidenced in their messages
+  evidence_quality: 20        # substantive messages about those skills (capped at 3: more messages add nothing)
+  topic_breadth: 15           # distinct skill groups covered
+  profile_match: 15           # Slack job title matches seniority / role words from the JD
+  channel_relevance: 10       # distinct relevant channels (capped at 3)
+  thread_contribution: 15     # substantive replies helping others in threads (deep enrichment only)

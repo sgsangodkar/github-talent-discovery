@@ -12,7 +12,10 @@ pip install -r requirements.txt
 python main.py ui
 ```
 
-Put `GITHUB_TOKEN` in `.env` (or paste it in the sidebar). Optional: `OPENAI_API_KEY` (and `OPENAI_MODEL`) lets an OpenAI model read the job description; without it a simpler pattern-based extractor is used.
+`python main.py ui` opens a switcher with two separate tools: **GitHub talent search** (this document) and
+**Slack talent search** (see `slack_talent_search/README.md`; needs `SLACK_USER_TOKEN`, or use its built-in demo).
+
+Put `GITHUB_TOKEN` in `.env`. Optional: `OPENAI_API_KEY` (and `OPENAI_MODEL`) lets an OpenAI model read the job description; without it a simpler pattern-based extractor is used.
 
 Tabs: **1 Job & queries** (paste a JD or link → editable queries) · **2 Discovery** (Get results, pick
 candidates) · **3 Criteria** (skills from the JD, plus standing filters and weights) · **4 Enrich & filter** (fetch profiles,

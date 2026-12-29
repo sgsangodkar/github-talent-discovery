@@ -16,6 +16,7 @@ except ImportError:
 from criteria import HARD_FILTER_INFO, default_criteria, save_criteria
 from discovery.run_discovery import discover
 from enrichment.enrich_selected import build_results, clean_df, enrich, load_raw
+import storage
 from github_api import GitHubClient
 from jd.query_builder import build_queries, extract_signals, fetch_jd, llm_signals
 
@@ -24,9 +25,10 @@ st.set_page_config(page_title="GitHub Talent Discovery", layout="wide")
 ss = st.session_state
 ss.setdefault("criteria", default_criteria())
 ss.setdefault("jd_text", "")
-ss.setdefault("queries", {"user_queries": [], "repository_queries": [], "code_queries": []})
-ss.setdefault("cands", pd.DataFrame())
-ss.setdefault("repo_hits", pd.DataFrame())
+ss.setdefault("queries", storage.load_queries()
+              or {"user_queries": [], "repository_queries": [], "code_queries": []})
+ss.setdefault("cands", storage.load_candidates())
+ss.setdefault("repo_hits", storage.load_aux("repo_hits"))
 ss.setdefault("raw", load_raw())
 ss.setdefault("errors", [])
 
@@ -42,6 +44,8 @@ def load_jd_terms():
 
 
 def save_jd_terms():
+    if ss.get("demo_mode"):       # demo data must never overwrite the user's saved JD terms
+        return
     JD_TERMS_PATH.parent.mkdir(exist_ok=True)
     JD_TERMS_PATH.write_text(json.dumps(ss.jd_terms), encoding="utf-8")
 
@@ -60,8 +64,24 @@ def rebuild_queries():   # used as a button callback, so it may touch widget sta
     set_queries(build_queries(ss.jd_terms, ss.criteria))
 
 
+def sel_sig():
+    c = ss.cands
+    return tuple(c.loc[c["selected"], "username"]) if not c.empty else ()
+
+
+def note_saved(what, path):
+    st.caption(f"💾 Saved {what} → `{Path(path).relative_to(Path(__file__).resolve().parent)}`")
+
+
 ss.setdefault("jd_terms", load_jd_terms())
 ss.setdefault("jd_ver", 0)
+
+
+if "results" not in ss and ss.raw and ss.jd_terms is not None:
+    try:    # rebuild scored results from the saved profiles so tab 5 is not empty after a restart
+        ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
+    except Exception:
+        pass
 
 
 def make_client(fast=False):
@@ -92,6 +112,7 @@ def progress_cb(bar, label):
 
 def load_demo():   # button callback: fills every tab with fake data (no keys needed)
     from demo import DEMO_JD_TERMS, SAMPLE_JD, demo_data
+    ss.demo_mode = True           # nothing is written to disk while this is on
     ss.jd_text = SAMPLE_JD
     ss.raw, ss.cands = demo_data()
     ss.jd_terms = json.loads(json.dumps(DEMO_JD_TERMS))
@@ -100,6 +121,13 @@ def load_demo():   # button callback: fills every tab with fake data (no keys ne
     set_queries(build_queries(ss.jd_terms, ss.criteria))
     ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
 
+
+if ss.get("demo_mode"):
+    st.warning("Demo mode: fake candidates are shown and nothing is saved or fetched. "
+               "Refresh the page to go back to your own data.")
+autosave = st.toggle("Auto-save results after every step", value=True, disabled=bool(ss.get("demo_mode")),
+                     help="Discovery results and ticked candidates, enriched profiles and scored results are "
+                          "written to the data/ folder. Everything is also restored when you reopen the app.")
 
 tab_jd, tab_disc, tab_crit, tab_enrich, tab_res = st.tabs(
     ["1 · Job & queries", "2 · Discovery", "3 · Criteria", "4 · Enrich & filter", "5 · Final results"])
@@ -268,9 +296,13 @@ with tab_disc:
     if st.button("Get results", type="primary", disabled=n == 0):
         client = make_client()
         bar, label = st.progress(0.0), st.empty()
-        df, repos, _code, errs = discover(client, ss.queries, ss.criteria["search"], progress_cb(bar, label))
+        df, repos, code, errs = discover(client, ss.queries, ss.criteria["search"], progress_cb(bar, label))
         ss.cands, ss.repo_hits, ss.errors = df, repos, errs
         ss.cands.insert(0, "selected", False)
+        ss.code_hits = code
+        if autosave and not ss.get("demo_mode"):
+            note_saved("discovery results", storage.save_discovery(ss.cands, repos, code, ss.queries))
+            ss.sel_saved = sel_sig()
     for e in ss.errors:
         st.warning(e)
     if not ss.cands.empty:
@@ -290,6 +322,14 @@ with tab_disc:
             column_config={"profile_url": st.column_config.LinkColumn("profile"),
                            "selected": st.column_config.CheckboxColumn("selected")},
             disabled=[c for c in ss.cands.columns if c != "selected"], key="ed_cands")
+        if autosave and not ss.get("demo_mode") and sel_sig() != ss.get("sel_saved"):     # ticks changed -> keep the saved file in sync
+            storage.save_selection(ss.cands)
+            ss.sel_saved = sel_sig()
+        s1, s2 = st.columns(2)
+        if s1.button("💾 Save a snapshot now", disabled=bool(ss.get("demo_mode"))):
+            note_saved("snapshot", storage.save_discovery(ss.cands, ss.repo_hits, ss.get("code_hits"), ss.queries))
+        s2.download_button("Download candidates (CSV)", ss.cands.to_csv(index=False).encode("utf-8"),
+                           "discovery_candidates.csv", "text/csv")
     elif n:
         st.info("No results yet — click **Get results**.")
 
@@ -300,13 +340,15 @@ with tab_enrich:
     have = [u for u in sel if u.lower() in ss.raw]
     st.write(f"{len(sel)} selected · {len(have)} already enriched · {len(ss.raw)} profiles stored locally.")
     e1, e2 = st.columns(2)
-    if e1.button("Enrich selected", type="primary", disabled=not sel):
+    if e1.button("Enrich selected", type="primary", disabled=not sel or bool(ss.get("demo_mode"))):
         client = make_client(fast=True)
         bar, label = st.progress(0.0), st.empty()
         ss.raw, errs = enrich(client, sel, ss.raw, progress_cb(bar, label))
         for e in errs:
             st.warning(e)
-    if e2.button("Re-fetch (ignore stored data)", disabled=not sel):
+        note_saved("enriched profiles (all, incl. earlier runs)",
+                   Path(__file__).resolve().parent / "data" / "enriched_raw.json")
+    if e2.button("Re-fetch (ignore stored data)", disabled=not sel or bool(ss.get("demo_mode"))):
         client = make_client(fast=True)
         bar, label = st.progress(0.0), st.empty()
         ss.raw, errs = enrich(client, sel, ss.raw, progress_cb(bar, label), refetch=True)
@@ -318,12 +360,19 @@ with tab_enrich:
     if st.button("Apply filters"):
         ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
         st.success(f"Scored {len(ss.results)} candidates — see the Final results tab.")
+        if autosave and not ss.get("demo_mode") and not ss.results.empty:
+            note_saved("scored results", storage.save_results(ss.results, ss.all_repos))
     if "results" in ss and not ss.results.empty:
         r = ss.results
         m1, m2, m3 = st.columns(3)
         m1.metric("Scored", len(r))
         m2.metric("Eligible", int(r["eligible"].sum()))
         m3.metric("Rejected", int((~r["eligible"]).sum()))
+        d1, d2 = st.columns(2)
+        if d1.button("💾 Save a snapshot now", key="snap_results", disabled=bool(ss.get("demo_mode"))):
+            note_saved("scored results", storage.save_results(ss.results, ss.all_repos))
+        d2.download_button("Download scored results (CSV)", clean_df(r).to_csv(index=False).encode("utf-8"),
+                           "scored_results.csv", "text/csv")
         fails = r["failed_filters"].str.split(";").explode()
         fails = fails[fails.notna() & (fails != "")]
         if not fails.empty:
