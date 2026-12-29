@@ -1,0 +1,89 @@
+# Editable from the UI (Criteria tab) or by hand.
+# hard_filters: every enabled filter must pass for a candidate to be "eligible".
+hard_filters:
+  min_followers:
+    enabled: true
+    value: 10
+  min_public_repos:
+    enabled: true
+    value: 5
+  account_created_before:
+    enabled: true
+    value: "2020-01-01"
+  active_within_days:
+    enabled: true
+    value: 90
+  location_terms:
+    # GitHub location is self-reported free text, not verified residence.
+    enabled: true
+    value: ["United States", "USA", "US"]
+  exclude_forks_for_evidence:
+    enabled: true
+    value: true
+
+# skill_groups: each group scores when any of its terms appears (whole-word match)
+# in the bio, company, or the name/description/topics of the user's own non-fork repos.
+skill_groups:
+  agentic_ai:
+    enabled: true
+    terms: [langgraph, agentic ai, agentic, multi-agent, autogen, crewai, semantic kernel]
+  llm_frameworks:
+    enabled: true
+    terms: [langchain, llamaindex, haystack]
+  rag:
+    enabled: true
+    terms: [rag, graphrag, retrieval augmented, hybrid search]
+  llm_evaluation:
+    enabled: true
+    terms: [ragas, deepeval, langsmith, llm evaluation]
+  knowledge_graphs:
+    enabled: true
+    terms: [neo4j, knowledge graph, ontology, rdf]
+  vector_databases:
+    enabled: true
+    terms: [pgvector, pinecone, weaviate, milvus, chroma]
+  fine_tuning:
+    enabled: true
+    terms: [peft, lora, qlora, fine tuning]
+  ai_infrastructure:
+    enabled: true
+    terms: [vllm, ray, kubernetes, llmops, mlflow]
+  guardrails:
+    enabled: true
+    terms: [nemo guardrails, guardrails ai, guardrails]
+
+industry_terms:
+  - healthcare
+  - clinical
+  - pharma
+  - pharmaceutical
+  - life sciences
+  - medical imaging
+  - hospital
+  - biomedical
+
+seniority_terms:
+  - principal
+  - architect
+  - technical lead
+  - tech lead
+  - staff engineer
+  - senior engineer
+  - director
+  - head of
+
+search:
+  per_page: 100
+  max_pages_per_query: 3       # GitHub caps each query at 1,000 results (10 pages of 100).
+  request_timeout_seconds: 30
+  min_seconds_between_search_requests: 2
+  max_retries: 5
+
+# Points per component; the final score is the weighted sum (max = sum of weights).
+scoring_weights:
+  discovery_signals: 20          # found by several search types (user / repo / code)
+  technical_skill_coverage: 25   # share of enabled skill groups matched
+  relevant_repository_evidence: 20  # recently active own repos that match skills
+  healthcare_industry_evidence: 15
+  seniority_evidence: 10
+  recent_activity: 10
