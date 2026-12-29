@@ -1,5 +1,6 @@
 """Streamlit UI:  streamlit run app.py"""
 import io
+import json
 import os
 from pathlib import Path
 
@@ -16,20 +17,51 @@ from criteria import HARD_FILTER_INFO, default_criteria, save_criteria
 from discovery.run_discovery import discover
 from enrichment.enrich_selected import build_results, clean_df, enrich, load_raw
 from github_api import GitHubClient
-from jd.query_builder import (build_queries, extract_signals, fetch_jd, llm_signals,
-                              merge_into_criteria)
+from jd.query_builder import build_queries, extract_signals, fetch_jd, llm_signals
 
 st.set_page_config(page_title="GitHub Talent Discovery", layout="wide")
 
 ss = st.session_state
 ss.setdefault("criteria", default_criteria())
 ss.setdefault("jd_text", "")
-ss.setdefault("signals", None)
 ss.setdefault("queries", {"user_queries": [], "repository_queries": [], "code_queries": []})
 ss.setdefault("cands", pd.DataFrame())
 ss.setdefault("repo_hits", pd.DataFrame())
 ss.setdefault("raw", load_raw())
 ss.setdefault("errors", [])
+
+
+JD_TERMS_PATH = Path(__file__).resolve().parent / "data" / "jd_terms.json"
+
+
+def load_jd_terms():
+    try:
+        return json.loads(JD_TERMS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_jd_terms():
+    JD_TERMS_PATH.parent.mkdir(exist_ok=True)
+    JD_TERMS_PATH.write_text(json.dumps(ss.jd_terms), encoding="utf-8")
+
+
+def eff():
+    """Standing settings (hard filters, weights, search) + the terms taken from the current JD."""
+    c = dict(ss.criteria)
+    jt = ss.jd_terms or {}
+    c["skill_groups"] = jt.get("skill_groups", {})
+    c["industry_terms"] = jt.get("industry_terms", [])
+    c["seniority_terms"] = jt.get("seniority_terms", [])
+    return c
+
+
+def rebuild_queries():   # used as a button callback, so it may touch widget state
+    set_queries(build_queries(ss.jd_terms, ss.criteria))
+
+
+ss.setdefault("jd_terms", load_jd_terms())
+ss.setdefault("jd_ver", 0)
 
 
 def make_client(fast=False):
@@ -41,6 +73,14 @@ def make_client(fast=False):
     interval = 0.3 if fast else s["min_seconds_between_search_requests"]
     return GitHubClient(token=token, timeout=s["request_timeout_seconds"],
                         min_interval=interval, max_retries=s["max_retries"])
+
+
+def set_queries(queries):
+    """Store queries AND push them into the text boxes' own state; boxes with a key
+    ignore their `value=` after the first render, so they must be overwritten here."""
+    ss.queries = queries
+    for key, lines in queries.items():
+        ss[f"q_{key}"] = "\n".join(lines)
 
 
 def progress_cb(bar, label):
@@ -65,78 +105,129 @@ with st.sidebar:
         float(s["min_seconds_between_search_requests"]), 0.5)
     st.divider()
     if st.button("Load demo data (no token needed)"):
-        from demo import SAMPLE_JD, demo_data
+        from demo import DEMO_JD_TERMS, SAMPLE_JD, demo_data
         ss.jd_text = SAMPLE_JD
         ss.raw, ss.cands = demo_data()
-        ss.signals = extract_signals(SAMPLE_JD, ss.criteria)
-        ss.queries = build_queries(ss.signals, ss.criteria)
-        ss.results, ss.all_repos = build_results(ss.raw, ss.cands, ss.criteria)
+        ss.jd_terms = json.loads(json.dumps(DEMO_JD_TERMS))
+        ss.jd_ver += 1
+        save_jd_terms()
+        set_queries(build_queries(ss.jd_terms, ss.criteria))
+        ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
         st.rerun()
-    st.caption("Optional: Claude reads the JD for better extraction.")
-    ss["anthropic_key"] = st.text_input("Anthropic API key", type="password",
-                                        value=ss.get("anthropic_key", ""),
-                                        help="Or set ANTHROPIC_API_KEY. Without it, keyword matching is used.")
+    st.caption("Optional: an OpenAI model reads the JD for much better extraction.")
+    ss["openai_key"] = st.text_input("OpenAI API key", type="password", value=ss.get("openai_key", ""),
+                                     help="Or set OPENAI_API_KEY in .env. Without it, a simpler "
+                                          "pattern-based extractor reads the JD.")
+    ss["openai_model"] = st.text_input("OpenAI model", value=ss.get("openai_model", os.getenv("OPENAI_MODEL", "gpt-4o")),
+                                       help="Any chat model your key can use.")
 
-tab_jd, tab_crit, tab_disc, tab_enrich, tab_res = st.tabs(
-    ["1 · Job & queries", "2 · Criteria", "3 · Discovery", "4 · Enrich & filter", "5 · Final results"])
+tab_jd, tab_disc, tab_crit, tab_enrich, tab_res = st.tabs(
+    ["1 · Job & queries", "2 · Discovery", "3 · Criteria", "4 · Enrich & filter", "5 · Final results"])
 
 # ------------------------------------------------------------------ 1. JD
 with tab_jd:
     st.subheader("Job description")
     url = st.text_input("Job posting link (optional)")
-    c1, c2 = st.columns([1, 5])
+    c1, c2, c3 = st.columns([1, 2, 1], vertical_alignment="center")
     if c1.button("Fetch from link", disabled=not url):
         try:
-            ss.jd_text = fetch_jd(url)
-            st.rerun()
+            ss.jd_fetched = fetch_jd(url)
         except Exception as exc:
+            ss.jd_fetched = ""
             st.error(f"Could not read that page: {exc}")
+    if ss.get("jd_fetched"):
+        c2.markdown(f":green[✅ JD fetched ({len(ss.jd_fetched):,} characters)]")
+        if c3.button("Clear fetched JD"):
+            ss.jd_fetched = ""
+            st.rerun()
     ss.jd_text = st.text_area("…or paste the job description", ss.jd_text, height=260)
+    jd_all = (ss.get("jd_fetched", "") + "\n" + ss.jd_text).strip()   # fetched text + anything pasted
 
-    use_llm = st.checkbox("Use Claude to extract skills",
-                          value=bool(ss.get("anthropic_key") or os.getenv("ANTHROPIC_API_KEY")),
-                          help="Finds skills your keyword lists don't know. Sends the JD text to Anthropic.")
-    if st.button("Generate queries", type="primary", disabled=not ss.jd_text.strip()):
+    use_llm = st.checkbox("Use OpenAI to extract skills",
+                          value=bool(ss.get("openai_key") or os.getenv("OPENAI_API_KEY")),
+                          help="Much better than the built-in pattern extractor. Sends the JD text to OpenAI.")
+    if st.button("Generate queries", type="primary", disabled=not jd_all):
         try:
             if use_llm:
-                with st.spinner("Claude is reading the job description…"):
-                    sig = llm_signals(ss.jd_text, ss.criteria, ss.get("anthropic_key") or None)
-                kw = extract_signals(ss.jd_text, ss.criteria)
-                for k, v in kw["skill_groups"].items():           # union with keyword matches
-                    sig["skill_groups"].setdefault(k, [])
-                    sig["skill_groups"][k] += [t for t in v if t not in sig["skill_groups"][k]]
+                with st.spinner("OpenAI is reading the job description…"):
+                    sig = llm_signals(jd_all, ss.get("openai_key") or None, ss.get("openai_model") or None)
             else:
-                sig = extract_signals(ss.jd_text, ss.criteria)
-            ss.signals = sig
-            ss.queries = build_queries(sig, ss.criteria)
+                sig = extract_signals(jd_all)
+            ss.jd_terms = sig
+            ss.jd_ver += 1                      # new editor keys, so old edits don't carry over
+            save_jd_terms()
+            set_queries(build_queries(sig, ss.criteria))
+            if not sig["skill_groups"]:
+                st.warning("No skills could be found in this JD. Check that the full text was pasted, "
+                           "or use OpenAI extraction. You can also type skills on the Criteria tab.")
         except Exception as exc:
             st.error(f"Extraction failed: {exc}")
 
-    if ss.signals:
-        sig = ss.signals
-        st.markdown(f"**Detected** ({sig['source']}): {sig['title']}")
-        d1, d2, d3 = st.columns(3)
-        d1.write("**Skills**")
-        d1.markdown("\n".join(f"- **{k}**: {', '.join(v)}" for k, v in sig["skill_groups"].items())
-                    or "none matched")
-        d2.write("**Industry**")
-        d2.write(", ".join(sig["industry_terms"]) or "none")
-        d3.write("**Seniority / languages**")
-        d3.write(", ".join(sig["seniority_terms"] + sig["languages"]) or "none")
-        if st.button("Add detected terms to the criteria"):
-            ss.criteria = merge_into_criteria(ss.criteria, sig)
-            st.success("Added. See the Criteria tab.")
-
+    if ss.jd_terms:
+        jt = ss.jd_terms
+        n_sk = sum(len(g["terms"]) for g in jt["skill_groups"].values())
+        st.success(f"Read the JD ({jt['source']}): {n_sk} skills, {len(jt['industry_terms'])} industry terms, "
+                   f"{len(jt['seniority_terms'])} seniority terms. Review and edit them on the "
+                   "**Criteria** tab, then use the queries below.")
         st.subheader("Queries (editable, one per line)")
         for key, label in [("user_queries", "User search (bio / location)"),
                            ("repository_queries", "Repository search (topics)"),
                            ("code_queries", "Code search (literal strings)")]:
-            text = st.text_area(label, "\n".join(ss.queries[key]), height=160, key=f"q_{key}")
+            ss.setdefault(f"q_{key}", "\n".join(ss.queries[key]))
+            text = st.text_area(label, height=160, key=f"q_{key}")
             ss.queries[key] = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        st.caption("Tip: re-generate after changing criteria so followers/location/date qualifiers match.")
+        st.caption("Tip: if you edit the JD terms or filters on the Criteria tab, use "
+                   "'Rebuild queries' there to refresh these.")
 
-# ------------------------------------------------------------------ 2. Criteria
+# ------------------------------------------------------------------ 3. Criteria
 with tab_crit:
+    # ============ A. from the job description ============
+    st.header("A · From the job description")
+    if not ss.jd_terms:
+        st.info("Nothing here yet. On the **Job & queries** tab, add a job description and click "
+                "**Generate queries**. The skills, industry and seniority terms it asks for will appear here.")
+    else:
+        jt = ss.jd_terms
+        st.caption(f"Read from the JD ({jt['source']}"
+                   + (f", title: {jt['title']}" if jt.get("title") else "") + "). "
+                   "Untick or edit anything that is wrong; candidates are scored against these terms and "
+                   "they also drive the search queries.")
+        ver = ss.jd_ver
+        st.subheader("Skills")
+        st.caption("A candidate matches a skill when it appears as a whole word in their bio, company, or the "
+                   "name / description / topics of their own non-fork repos.")
+        grows = [{"Include": g.get("enabled", True), "Group": name, "Skills (comma-separated)": ", ".join(g["terms"])}
+                 for name, g in jt["skill_groups"].items()]
+        ged = st.data_editor(pd.DataFrame(grows, columns=["Include", "Group", "Skills (comma-separated)"]),
+                             hide_index=True, width="stretch", num_rows="dynamic", key=f"ed_sk_{ver}")
+        groups = {}
+        for _, r in ged.iterrows():
+            name = str(r["Group"]).strip()
+            if name and name != "nan":
+                terms = [t.strip() for t in str(r["Skills (comma-separated)"]).split(",")
+                         if t.strip() and t.strip() != "nan"]
+                groups[name] = {"enabled": bool(r["Include"]), "terms": terms}
+        jt["skill_groups"] = groups
+
+        c1, c2, c3 = st.columns(3)
+        for col, key, title, hint in [
+                (c1, "industry_terms", "Industry / domain", "Words from the JD describing the field."),
+                (c2, "seniority_terms", "Seniority", "Level words used in the title."),
+                (c3, "languages", "Programming languages", "Used as a language filter in repo/code searches.")]:
+            with col:
+                st.subheader(title)
+                st.caption(hint)
+                ed = st.data_editor(pd.DataFrame({"term": jt[key]}, columns=["term"]), hide_index=True,
+                                    num_rows="dynamic", width="stretch", key=f"ed_{key}_{ver}")
+                jt[key] = [t.strip() for t in ed["term"].dropna().astype(str) if t.strip()]
+        save_jd_terms()
+        st.button("Rebuild queries from these terms", on_click=rebuild_queries,
+                  help="Regenerates the queries on the first tab from the terms and filters above.")
+
+    st.divider()
+    # ============ B. standing filters ============
+    st.header("B · Standing filters and score weights")
+    st.caption("These do not depend on the job description. Switch any filter off to ignore it.")
     st.subheader("Hard filters")
     st.caption("A candidate is *eligible* only if every enabled filter passes. "
                "Changes apply instantly on the Enrich & filter tab — no new API calls.")
@@ -163,52 +254,26 @@ with tab_crit:
         except ValueError:
             st.warning(f"'{raw}' is not a valid value for {HARD_FILTER_INFO[key][0]}; kept previous.")
 
-    st.subheader("Skill groups")
-    st.caption("A group counts when any of its terms appears as a whole word in the bio, company, "
-               "or the name / description / topics of the candidate's own non-fork repos.")
-    grows = [{"Enabled": g.get("enabled", True), "Group": name, "Terms (comma-separated)": ", ".join(g["terms"])}
-             for name, g in ss.criteria["skill_groups"].items()]
-    ged = st.data_editor(pd.DataFrame(grows), hide_index=True, width="stretch",
-                         num_rows="dynamic", key="ed_groups")
-    new_groups = {}
-    for _, r in ged.iterrows():
-        name = str(r["Group"]).strip()
-        if name and name != "nan":
-            terms = [t.strip() for t in str(r["Terms (comma-separated)"]).split(",") if t.strip()]
-            new_groups[name] = {"enabled": bool(r["Enabled"]), "terms": terms}
-    ss.criteria["skill_groups"] = new_groups
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("Industry terms")
-        ind = st.data_editor(pd.DataFrame({"term": ss.criteria["industry_terms"]}), hide_index=True,
-                             num_rows="dynamic", width="stretch", key="ed_ind")
-        ss.criteria["industry_terms"] = [t.strip() for t in ind["term"].dropna().astype(str) if t.strip()]
-    with c2:
-        st.subheader("Seniority terms")
-        sen = st.data_editor(pd.DataFrame({"term": ss.criteria["seniority_terms"]}), hide_index=True,
-                             num_rows="dynamic", width="stretch", key="ed_sen")
-        ss.criteria["seniority_terms"] = [t.strip() for t in sen["term"].dropna().astype(str) if t.strip()]
-
     st.subheader("Score weights")
     desc = {"discovery_signals": "Found by more than one search type (user / repo / code)",
-            "technical_skill_coverage": "Share of enabled skill groups matched",
+            "technical_skill_coverage": "JD skills found in the profile (full marks at 6, or all if the JD lists fewer)",
             "relevant_repository_evidence": "Recently active own repos that match skill terms (full at 5)",
-            "healthcare_industry_evidence": "Industry terms matched (full at 5)",
-            "seniority_evidence": "Any seniority term in bio / company / name",
+            "industry_evidence": "JD industry terms found (full marks at 3, or all if fewer)",
+            "seniority_evidence": "Any JD seniority word in bio / company / name",
             "recent_activity": "Pushed to an own repo within the activity window"}
     w = ss.criteria["scoring_weights"]
     wed = st.data_editor(
         pd.DataFrame([{"Component": k, "Points": v, "What it measures": desc.get(k, "")} for k, v in w.items()]),
         hide_index=True, width="stretch", disabled=["Component", "What it measures"], key="ed_w")
     ss.criteria["scoring_weights"] = {r["Component"]: float(r["Points"]) for _, r in wed.iterrows()}
-    st.caption(f"Maximum score: {sum(ss.criteria['scoring_weights'].values()):g}")
+    st.caption(f"Maximum score: {sum(ss.criteria['scoring_weights'].values()):g}. Parts the JD gave no terms for "
+               "(e.g. no industry words) are left out and the rest are rescaled, so the maximum stays the same.")
 
-    if st.button("Save criteria to config/filters.yaml"):
+    if st.button("Save standing filters to config/filters.yaml"):
         save_criteria(ss.criteria)
-        st.success("Saved.")
+        st.success("Saved. (JD terms are kept per job in data/jd_terms.json, not in this file.)")
 
-# ------------------------------------------------------------------ 3. Discovery
+# ------------------------------------------------------------------ 2. Discovery
 with tab_disc:
     st.subheader("Find candidates")
     n = sum(len(v) for v in ss.queries.values())
@@ -267,7 +332,7 @@ with tab_enrich:
     st.subheader("Apply filters & scoring")
     st.caption("Uses the criteria on the Criteria tab. No API calls — edit the criteria and re-apply as often as you like.")
     if st.button("Apply filters"):
-        ss.results, ss.all_repos = build_results(ss.raw, ss.cands, ss.criteria)
+        ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
         st.success(f"Scored {len(ss.results)} candidates — see the Final results tab.")
     if "results" in ss and not ss.results.empty:
         r = ss.results

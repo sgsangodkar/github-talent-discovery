@@ -12,10 +12,10 @@ pip install -r requirements.txt
 python main.py ui
 ```
 
-Put `GITHUB_TOKEN` in `.env` (or paste it in the sidebar). Optional: `ANTHROPIC_API_KEY` lets Claude read the job description.
+Put `GITHUB_TOKEN` in `.env` (or paste it in the sidebar). Optional: `OPENAI_API_KEY` (and `OPENAI_MODEL`) lets an OpenAI model read the job description; without it a simpler pattern-based extractor is used.
 
-Tabs: **1 Job & queries** (paste a JD or link → editable queries) · **2 Criteria** (editable filters, skill
-groups, weights) · **3 Discovery** (Get results, pick candidates) · **4 Enrich & filter** (fetch profiles,
+Tabs: **1 Job & queries** (paste a JD or link → editable queries) · **2 Discovery** (Get results, pick
+candidates) · **3 Criteria** (skills from the JD, plus standing filters and weights) · **4 Enrich & filter** (fetch profiles,
 apply criteria — re-applying after edits needs no API calls) · **5 Final results** (details + CSV/Excel export).
 
 The command-line flow below still works but uses `data/candidates.csv` and `config/search_queries.yaml`.

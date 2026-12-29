@@ -4,4 +4,4 @@ openpyxl>=3.1.0
 PyYAML>=6.0.1
 streamlit>=1.35.0
 python-dotenv>=1.0.0
-anthropic>=0.40.0   # optional: only for "Use Claude to extract skills"
+openai>=1.40.0   # optional: only for "Use OpenAI to extract skills"

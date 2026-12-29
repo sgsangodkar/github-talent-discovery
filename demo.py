@@ -7,6 +7,19 @@ build RAG and GraphRAG pipelines on pgvector and Neo4j, evaluate LLMs with RAGAS
 models with vLLM. LoRA/PEFT fine-tuning experience is a plus. Experience in healthcare, clinical or
 life sciences settings is strongly preferred. Python required."""
 
+DEMO_JD_TERMS = {
+    "skill_groups": {
+        "agents": {"enabled": True, "terms": ["langgraph", "autogen", "multi-agent"]},
+        "retrieval": {"enabled": True, "terms": ["rag", "graphrag", "pgvector", "neo4j"]},
+        "evaluation": {"enabled": True, "terms": ["ragas", "deepeval"]},
+        "serving_and_tuning": {"enabled": True, "terms": ["vllm", "lora", "peft"]},
+    },
+    "industry_terms": ["healthcare", "clinical", "life sciences"],
+    "seniority_terms": ["principal", "architect"],
+    "languages": ["python"], "code_snippets": [],
+    "title": "Senior Architect - Agentic AI / Generative AI", "source": "demo",
+}
+
 _P = [  # username, name, location, company, bio, followers, repos, created, repos list
     ("ada-rivera", "Ada Rivera", "Boston, United States", "@northwind-health",
      "Principal AI architect. LangGraph, GraphRAG, Neo4j. Clinical NLP.", 214, 48, "2014-03-02",

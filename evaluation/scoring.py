@@ -35,9 +35,10 @@ def _parse_dt(value):
 def evaluate_candidate(profile, repos, discovery, criteria):
     """Apply the (editable) criteria to one enriched profile. Returns a flat dict."""
     discovery = discovery or {}
-    groups = {k: v for k, v in criteria["skill_groups"].items() if v.get("enabled", True)}
-    industry_terms = criteria.get("industry_terms", [])
-    seniority_terms = criteria.get("seniority_terms", [])
+    # JD-derived terms; empty when no JD has been processed (those score parts are then skipped).
+    groups = {k: v for k, v in (criteria.get("skill_groups") or {}).items() if v.get("enabled", True)}
+    industry_terms = criteria.get("industry_terms") or []
+    seniority_terms = criteria.get("seniority_terms") or []
     weights = criteria["scoring_weights"]
 
     fork_en, fork_val = hard(criteria, "exclude_forks_for_evidence")
@@ -106,16 +107,34 @@ def evaluate_candidate(profile, repos, discovery, criteria):
     relevant_recent.sort(key=lambda x: (x[0].get("stargazers_count") or 0), reverse=True)
 
     # ---- score ----
-    n_groups = max(1, len(groups))
+    n_skill_terms = len(all_skill_terms)
+    n_matched = sum(len(v) for v in matched_skills.values())
     parts = {
         "discovery_signals": min(1.0, (discovery.get("source_count") or 0) / 3),
-        "technical_skill_coverage": len(matched_skills) / n_groups,
+        # full marks at 6 matched JD skills (or all of them, if the JD lists fewer)
+        "technical_skill_coverage": min(1.0, n_matched / max(1, min(n_skill_terms, 6))),
         "relevant_repository_evidence": min(1.0, len(relevant_recent) / 5),
-        "healthcare_industry_evidence": min(1.0, len(industry) / 5),
+        # full marks at 3 matched industry terms (or all of them, if the JD lists fewer)
+        "industry_evidence": min(1.0, len(industry) / max(1, min(len(industry_terms), 3))),
         "seniority_evidence": 1.0 if seniority else 0.0,
         "recent_activity": 1.0 if recent else 0.0,
     }
-    breakdown = {k: round(parts[k] * weights.get(k, 0), 1) for k in parts}
+    # A part that the JD gave no terms for cannot score, so drop it and rescale to the full weight
+    # total; scores then stay on the same 0-N scale whatever the JD contains.
+    applicable = {"discovery_signals", "recent_activity", "relevant_repository_evidence"}
+    if n_skill_terms:
+        applicable.add("technical_skill_coverage")
+    if industry_terms:
+        applicable.add("industry_evidence")
+    if seniority_terms:
+        applicable.add("seniority_evidence")
+    if not n_skill_terms:
+        applicable.discard("relevant_repository_evidence")
+    full = sum(weights.get(k, 0) for k in parts)
+    avail = sum(weights.get(k, 0) for k in applicable) or 1
+    scale = full / avail
+    breakdown = {k: round(parts[k] * weights.get(k, 0) * scale, 1) if k in applicable else 0.0
+                 for k in parts}
     total = round(sum(breakdown.values()), 1)
 
     out = {
