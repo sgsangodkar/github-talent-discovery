@@ -66,9 +66,9 @@ ss.setdefault("jd_ver", 0)
 
 def make_client(fast=False):
     s = ss.criteria["search"]
-    token = ss.get("token") or os.getenv("GITHUB_TOKEN")
+    token = os.getenv("GITHUB_TOKEN")
     if not token:
-        st.error("Enter a GitHub token in the sidebar (or set GITHUB_TOKEN).")
+        st.error("GITHUB_TOKEN is not set. Add it to the .env file next to app.py, then restart the app.")
         st.stop()
     interval = 0.3 if fast else s["min_seconds_between_search_requests"]
     return GitHubClient(token=token, timeout=s["request_timeout_seconds"],
@@ -90,36 +90,16 @@ def progress_cb(bar, label):
     return cb
 
 
-# ------------------------------------------------------------------ sidebar
-with st.sidebar:
-    st.header("Settings")
-    ss["token"] = st.text_input("GitHub token", type="password",
-                                value=ss.get("token", ""),
-                                help="Or set GITHUB_TOKEN in .env. Never shared or saved by the app.")
-    st.caption("Search requests")
-    s = ss.criteria["search"]
-    s["max_pages_per_query"] = st.number_input("Pages per query (100 results each)", 1, 10,
-                                               int(s["max_pages_per_query"]))
-    s["min_seconds_between_search_requests"] = st.number_input(
-        "Seconds between search requests", 0.5, 10.0,
-        float(s["min_seconds_between_search_requests"]), 0.5)
-    st.divider()
-    if st.button("Load demo data (no token needed)"):
-        from demo import DEMO_JD_TERMS, SAMPLE_JD, demo_data
-        ss.jd_text = SAMPLE_JD
-        ss.raw, ss.cands = demo_data()
-        ss.jd_terms = json.loads(json.dumps(DEMO_JD_TERMS))
-        ss.jd_ver += 1
-        save_jd_terms()
-        set_queries(build_queries(ss.jd_terms, ss.criteria))
-        ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
-        st.rerun()
-    st.caption("Optional: an OpenAI model reads the JD for much better extraction.")
-    ss["openai_key"] = st.text_input("OpenAI API key", type="password", value=ss.get("openai_key", ""),
-                                     help="Or set OPENAI_API_KEY in .env. Without it, a simpler "
-                                          "pattern-based extractor reads the JD.")
-    ss["openai_model"] = st.text_input("OpenAI model", value=ss.get("openai_model", os.getenv("OPENAI_MODEL", "gpt-4o")),
-                                       help="Any chat model your key can use.")
+def load_demo():   # button callback: fills every tab with fake data (no keys needed)
+    from demo import DEMO_JD_TERMS, SAMPLE_JD, demo_data
+    ss.jd_text = SAMPLE_JD
+    ss.raw, ss.cands = demo_data()
+    ss.jd_terms = json.loads(json.dumps(DEMO_JD_TERMS))
+    ss.jd_ver += 1
+    save_jd_terms()
+    set_queries(build_queries(ss.jd_terms, ss.criteria))
+    ss.results, ss.all_repos = build_results(ss.raw, ss.cands, eff())
+
 
 tab_jd, tab_disc, tab_crit, tab_enrich, tab_res = st.tabs(
     ["1 · Job & queries", "2 · Discovery", "3 · Criteria", "4 · Enrich & filter", "5 · Final results"])
@@ -144,13 +124,14 @@ with tab_jd:
     jd_all = (ss.get("jd_fetched", "") + "\n" + ss.jd_text).strip()   # fetched text + anything pasted
 
     use_llm = st.checkbox("Use OpenAI to extract skills",
-                          value=bool(ss.get("openai_key") or os.getenv("OPENAI_API_KEY")),
-                          help="Much better than the built-in pattern extractor. Sends the JD text to OpenAI.")
+                          value=bool(os.getenv("OPENAI_API_KEY")),
+                          help="Needs OPENAI_API_KEY in .env (optional OPENAI_MODEL). Much better than the built-in pattern "
+                               "extractor. Sends the JD text to OpenAI.")
     if st.button("Generate queries", type="primary", disabled=not jd_all):
         try:
             if use_llm:
                 with st.spinner("OpenAI is reading the job description…"):
-                    sig = llm_signals(jd_all, ss.get("openai_key") or None, ss.get("openai_model") or None)
+                    sig = llm_signals(jd_all)
             else:
                 sig = extract_signals(jd_all)
             ss.jd_terms = sig
@@ -178,6 +159,9 @@ with tab_jd:
             ss.queries[key] = [ln.strip() for ln in text.splitlines() if ln.strip()]
         st.caption("Tip: if you edit the JD terms or filters on the Criteria tab, use "
                    "'Rebuild queries' there to refresh these.")
+
+    st.divider()
+    st.button("Try with demo data (fake candidates, no keys needed)", on_click=load_demo)
 
 # ------------------------------------------------------------------ 3. Criteria
 with tab_crit:
