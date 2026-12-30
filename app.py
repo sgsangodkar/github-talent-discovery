@@ -13,7 +13,7 @@ try:
 except ImportError:
     pass
 
-from criteria import HARD_FILTER_INFO, default_criteria, save_criteria
+from criteria import HARD_FILTER_INFO, default_criteria, save_criteria, with_defaults
 from discovery.run_discovery import discover
 from enrichment.enrich_selected import build_results, clean_df, enrich, load_raw
 import storage
@@ -24,6 +24,7 @@ st.set_page_config(page_title="GitHub Talent Discovery", layout="wide")
 
 ss = st.session_state
 ss.setdefault("criteria", default_criteria())
+with_defaults(ss.criteria)          # a session started before new settings existed still gets them
 ss.setdefault("jd_text", "")
 ss.setdefault("queries", storage.load_queries()
               or {"user_queries": [], "repository_queries": [], "code_queries": []})

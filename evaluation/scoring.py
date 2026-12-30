@@ -89,8 +89,11 @@ def evaluate_candidate(profile, repos, discovery, criteria):
 
     en, v = hard(criteria, "location_terms")
     loc = profile.get("location") or ""
-    loc_hit = find_terms(loc, v or [])
-    checks["location_terms"] = (en, bool(loc_hit), f"location '{loc or 'not set'}'")
+    from .location import match_location          # imported here: location.py itself uses find_terms
+    _, expand = hard(criteria, "location_expand_states")
+    loc_hit = match_location(loc, v or [], bool(expand))
+    checks["location_terms"] = (en, bool(loc_hit),
+                                f"location '{loc or 'not set'}'" + (f" (matched {loc_hit})" if loc_hit else ""))
 
     eligible = all(ok for enabled, ok, _ in checks.values() if enabled)
     failed = [k for k, (enabled, ok, _) in checks.items() if enabled and not ok]

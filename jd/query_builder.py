@@ -242,7 +242,8 @@ def build_queries(jd_terms: dict, criteria: dict, max_user=12, max_repo=12, max_
 
     quals = ["in:bio"]
     en, loc = hard(criteria, "location_terms")
-    if en and loc:
+    _, in_search = hard(criteria, "location_in_search")
+    if en and loc and in_search:          # off by default: it would exclude profiles that say only "Florida"
         quals.append(f'location:"{loc[0]}"')
     quals.append("type:user")
     en, v = hard(criteria, "min_followers")
