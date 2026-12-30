@@ -16,6 +16,14 @@ DISC = ROOT / "data" / "discovery"
 RES = ROOT / "data" / "results"
 
 
+def _read_csv(path) -> pd.DataFrame:
+    """A run with no matches saves an empty file; reading it back must give an empty table, not crash."""
+    try:
+        return pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame()
+
+
 def _stamp():
     return datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -45,7 +53,9 @@ def load_candidates() -> pd.DataFrame:
     p = DISC / "candidates_latest.csv"
     if not p.exists():
         return pd.DataFrame()
-    df = pd.read_csv(p).fillna("")
+    df = _read_csv(p).fillna("")
+    if df.empty:
+        return df
     if "selected" in df.columns:
         df["selected"] = df["selected"].astype(str).str.lower().isin(["true", "1", "yes"])
     else:
@@ -55,7 +65,7 @@ def load_candidates() -> pd.DataFrame:
 
 def load_aux(name: str) -> pd.DataFrame:
     p = DISC / f"{name}_latest.csv"
-    return pd.read_csv(p) if p.exists() else pd.DataFrame()
+    return _read_csv(p) if p.exists() else pd.DataFrame()
 
 
 def load_queries():
